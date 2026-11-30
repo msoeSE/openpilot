@@ -1,3 +1,6 @@
+import math
+
+from opendbc.can.parser import CANParser
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags
@@ -7,6 +10,7 @@ from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.hyundai.carcontroller import CarController
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.radar_interface import RadarInterface
+from opendbc.car.carlog import carlog
 
 from opendbc.sunnypilot.car.hyundai.escc import ESCC_MSG
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import get_longitudinal_tune
@@ -25,6 +29,48 @@ class CarInterface(CarInterfaceBase):
   RadarInterface = RadarInterface
 
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport, structs.CarState.GearShifter.manumatic)
+
+  def __init__(self, CP, CP_SP):
+    super().__init__(CP, CP_SP)
+
+    self._brake_lamp_cp = None
+    if CP.carFingerprint == CAR.GENESIS_G80_ELECTRIFIED:
+      try:
+        self._brake_lamp_cp = CANParser(
+          DBC[CP.carFingerprint][Bus.pt],
+          [("G80_BRAKE_LAMP_COPY_CANDIDATES", math.nan)],
+          0,
+        )
+      except Exception:
+        carlog.exception("Brake lamp parser initialization failed")
+
+  def update(self, can_packets):
+    ret, ret_sp = super().update(can_packets)
+
+    if self._brake_lamp_cp is not None:
+      try:
+        cp = self._brake_lamp_cp
+        cp.update(can_packets)
+
+        msg = "G80_BRAKE_LAMP_COPY_CANDIDATES"
+        sig = "BrakeLampCopy_Candidate"
+        ts = cp.ts_nanos[msg][sig]
+
+        ret.brakeLightsValid = (
+          bool(can_packets)
+          and ts > 0
+          and 0 <= can_packets[-1][0] - ts <= 500_000_000
+        )
+        ret.brakeLights = (
+          ret.brakeLightsValid and bool(cp.vl[msg][sig])
+        )
+      except Exception:
+        ret.brakeLightsValid = False
+        ret.brakeLights = False
+        self._brake_lamp_cp = None
+        carlog.exception("Brake lamp parser disabled after failure")
+
+    return ret, ret_sp
 
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:

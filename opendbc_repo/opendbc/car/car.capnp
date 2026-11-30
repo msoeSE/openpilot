@@ -181,6 +181,10 @@ struct CarState {
   parkingBrake @39 :Bool;
   brakeHoldActive @38 :Bool;
 
+  # Brake lamp status (display only)
+  brakeLights @61 :Bool;
+  brakeLightsValid @62 :Bool;
+
   # steering wheel
   steeringAngleDeg @7 :Float32;
   steeringAngleOffsetDeg @37 :Float32; # Offset between sensors in case there multiple

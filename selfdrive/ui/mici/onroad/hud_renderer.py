@@ -9,6 +9,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
 from cereal import log
+from opendbc.car.hyundai.values import CAR
 
 EventName = log.OnroadEvent.EventName
 
@@ -178,6 +179,34 @@ class HudRenderer(Widget):
       self._draw_set_speed(rect)
 
     self._draw_steering_wheel(rect)
+    self._draw_brake_lamp(rect)
+
+  def _draw_brake_lamp(self, rect: rl.Rectangle) -> None:
+    CP = ui_state.CP
+    if CP is None or CP.carFingerprint != CAR.GENESIS_G80_ELECTRIFIED:
+      return
+
+    sm = ui_state.sm
+    valid = (
+      sm.recv_frame["carState"] >= ui_state.started_frame
+      and sm.alive["carState"]
+      and sm.valid["carState"]
+      and sm["carState"].brakeLightsValid
+    )
+
+    if not valid:
+      color = rl.Color(234, 179, 8, 255)
+    elif sm["carState"].brakeLights:
+      color = rl.Color(255, 0, 0, 255)
+    else:
+      color = rl.Color(90, 90, 90, 200)
+
+    x = int(rect.x + rect.width - 30)
+    y = int(rect.y + 30)
+    radius = 9
+
+    rl.draw_circle(x, y, radius + 2, rl.BLACK)
+    rl.draw_circle(x, y, radius, color)
 
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel
