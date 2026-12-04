@@ -2,6 +2,8 @@ import math
 import numpy as np
 import time
 import wave
+import threading
+from pathlib import Path
 
 
 from cereal import car, messaging, custom
@@ -15,6 +17,9 @@ from openpilot.system import micd
 from openpilot.system.hardware import HARDWARE
 
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import QuietMode
+from openpilot.sunnypilot.selfdrive.ui.alert_sound_profiles import (
+  ALERT_FILES, ProfileLibrary, SoundSettings, boosted_volume, read_document, settings_path,
+)
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -77,7 +82,16 @@ class Soundd(QuietMode):
   def __init__(self):
     super().__init__()
 
+    self.sound_lock = threading.RLock()
     self.load_sounds()
+    self.stock_sounds = self.loaded_sounds.copy()
+    self.profile_library = ProfileLibrary(Path(BASEDIR) / "selfdrive/assets/sounds")
+    for error in self.profile_library.errors:
+      cloudlog.warning(error)
+    self.profile_path = settings_path(self.params)
+    self.next_profile_reload = 0.
+    self.pending_settings = SoundSettings()
+    self.active_settings = SoundSettings()
 
     self.current_alert = AudibleAlert.none
     self.current_volume = MIN_VOLUME
@@ -89,6 +103,27 @@ class Soundd(QuietMode):
     self.selfdrive_timeout_alert = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
+    self.reload_sound_settings()
+
+  def reload_sound_settings(self):
+    now = time.monotonic()
+    if now < self.next_profile_reload:
+      return
+    self.next_profile_reload = now + 1.0
+    settings = SoundSettings.parse(read_document(self.profile_path), self.profile_library.fingerprints)
+    with self.sound_lock:
+      self.pending_settings = settings
+      if self.current_alert == AudibleAlert.none:
+        self.apply_sound_settings()
+
+  def apply_sound_settings(self):
+    # Called under sound_lock, only when idle or starting a different alert.
+    # No file I/O, resetting of a playing alert, or mutation of sample buffers.
+    sounds = self.stock_sounds.copy()
+    for name, data in self.profile_library.select(self.pending_settings).items():
+      sounds[getattr(AudibleAlert, name)] = data
+    self.loaded_sounds = sounds
+    self.active_settings = self.pending_settings
 
   def load_sounds(self):
     self.loaded_sounds: dict[int, np.ndarray] = {}
@@ -106,6 +141,10 @@ class Soundd(QuietMode):
         self.loaded_sounds[sound] = np.frombuffer(wavefile.readframes(length), dtype=np.int16).astype(np.float32) / (2**16/2)
 
   def get_sound_data(self, frames): # get "frames" worth of data from the current alert sound, looping when required
+    with self.sound_lock:
+      return self._get_sound_data(frames)
+
+  def _get_sound_data(self, frames):
 
     ret = np.zeros(frames, dtype=np.float32)
 
@@ -123,8 +162,11 @@ class Soundd(QuietMode):
         ret[written_frames:written_frames+frames_to_write] = sound_data[current_sound_frame:current_sound_frame+frames_to_write]
         written_frames += frames_to_write
         self.current_sound_frame += frames_to_write
+        current_sound_frame = self.current_sound_frame % len(sound_data)
+        loops = self.current_sound_frame // len(sound_data)
 
-    return ret * self.current_volume
+    gain = next((self.active_settings.gains.get(name, 1.0) for name in ALERT_FILES if getattr(AudibleAlert, name) == self.current_alert), 1.0)
+    return ret * boosted_volume(self.current_volume, gain, MAX_VOLUME)
 
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
@@ -132,8 +174,13 @@ class Soundd(QuietMode):
     data_out[:frames, 0] = self.get_sound_data(frames)
 
   def update_alert(self, new_alert):
-    current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame > len(self.loaded_sounds[self.current_alert])
+    with self.sound_lock:
+      self._update_alert(new_alert)
+
+  def _update_alert(self, new_alert):
+    current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame >= len(self.loaded_sounds[self.current_alert])
     if self.current_alert != new_alert and (new_alert != AudibleAlert.none or current_alert_played_once):
+      self.apply_sound_settings()
       if new_alert == AudibleAlert.warningImmediate:
         self.ramp_start_volume = self.current_volume
         self.ramp_start_time = time.monotonic()
@@ -176,6 +223,7 @@ class Soundd(QuietMode):
         sm.update(0)
 
         self.load_param()
+        self.reload_sound_settings()
 
         # Always update volume, even when alert is playing
         if sm.updated['soundPressure']:
