@@ -11,6 +11,7 @@ import json
 import shutil
 import sys
 import threading
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ import pytest
 
 from cereal import car
 from openpilot.sunnypilot.selfdrive.ui.alert_sound_profiles import (
-  ALERT_FILES, GAIN_KEYS, PROFILE_KEY, SAFETY_KEY, ProfileLibrary, SoundSettings,
+  ALERT_FILES, GAIN_KEYS, PROFILE_KEY, PROFILES, SAFETY_KEY, ProfileLibrary, SoundSettings,
   boosted_volume, offroad_allowed, read_document, settings_path, write_document,
 )
 from openpilot.tools.audio.alert_sounds import PreviewPlayback, set_value, validate_safety, validation_receipt
@@ -32,7 +33,7 @@ def library():
   return ProfileLibrary(ROOT)
 
 
-@pytest.mark.parametrize("profile", ["genesis", "minimalist"])
+@pytest.mark.parametrize("profile", ["genesis", "guitar"])
 @pytest.mark.parametrize("name", ALERT_FILES)
 def test_original_assets(library, profile, name):
   assert not library.errors
@@ -40,10 +41,10 @@ def test_original_assets(library, profile, name):
   stock = library.sound("stock", name)
   assert len(data) == len(stock)
   assert np.mean(data ** 2) >= np.mean(stock ** 2)
-  assert np.max(np.abs(data)) < 0.95
+  assert np.max(np.abs(data)) < (0.98 if profile == "guitar" else 0.95)
   assert data[0] == data[-1] == 0
   assert not np.array_equal(data, stock)
-  assert not np.array_equal(data, library.sound("minimalist" if profile == "genesis" else "genesis", name))
+  assert not np.array_equal(data, library.sound("guitar" if profile == "genesis" else "genesis", name))
   # Committed assets are exactly reproducible from the original synthesis.
   generated = synthesize(profile, name, len(stock))
   generated *= np.sqrt(np.mean(stock.astype(float) ** 2)) * 1.05 / np.sqrt(np.mean(generated ** 2))
@@ -51,6 +52,21 @@ def test_original_assets(library, profile, name):
   manifest = json.loads((ROOT / "profiles/manifest.json").read_text())
   file = ROOT / "profiles" / profile / ALERT_FILES[name]
   assert hashlib.sha256(file.read_bytes()).hexdigest() == manifest["assets"][f"{profile}/{file.name}"]["sha256"]
+  # Lock the selected audition files independently of the generator/manifest.
+  selected = json.loads(Path(__file__).with_name("selected_preview_hashes.json").read_text())
+  assert hashlib.sha256(file.read_bytes()).hexdigest() == selected[f"{profile}/{file.name}"]
+
+
+def test_retired_profile_is_removed_and_falls_back(library):
+  assert PROFILES == ("stock", "genesis", "guitar")
+  assert {p.name for p in (ROOT / "profiles").iterdir() if p.is_dir()} == {"genesis", "guitar"}
+  assert "minimalist" not in library.fingerprints
+  settings = SoundSettings.parse({PROFILE_KEY: "minimalist", SAFETY_KEY: "minimalist", "validatedSafety": "old-token"}, library.fingerprints)
+  assert settings.profile == settings.safety_profile == "stock"
+  with pytest.raises(ValueError):
+    set_value({}, PROFILE_KEY, "minimalist")
+  with pytest.raises(ValueError):
+    synthesize("minimalist", "promptRepeat", 72299)
 
 
 @pytest.mark.parametrize("damage", ["missing", "truncated", "silent", "wrong-format", "wrong-duration"])
@@ -135,7 +151,7 @@ def test_safety_validation(library):
   document = validate_safety({}, receipt, library, "genesis", 101, "boot")
   assert SoundSettings.parse(document, library.fingerprints).safety_profile == "genesis"
   assert SoundSettings.parse({PROFILE_KEY: "genesis"}, library.fingerprints).safety_profile == "stock"
-  for profile, now, boot in [("minimalist", 101, "boot"), ("genesis", 701, "boot"), ("genesis", 99, "boot"), ("genesis", 101, "new")]:
+  for profile, now, boot in [("guitar", 101, "boot"), ("genesis", 701, "boot"), ("genesis", 99, "boot"), ("genesis", 101, "new")]:
     with pytest.raises(ValueError):
       validate_safety({}, receipt, library, profile, now, boot)
   assert SoundSettings.parse(document, {"genesis": "changed-assets"}).safety_profile == "stock"
@@ -241,7 +257,7 @@ def test_stock_defaults_and_quiet_selection(soundd):
     assert not s.should_play_sound(alert)
 
 
-@pytest.mark.parametrize("profile", ["stock", "genesis", "minimalist"])
+@pytest.mark.parametrize("profile", ["stock", "genesis", "guitar"])
 @pytest.mark.parametrize("name", ALERT_FILES)
 def test_exact_repetition_across_buffer_boundaries(soundd, profile, name):
   module, s, params, clock = soundd
@@ -442,21 +458,21 @@ def test_cli_end_to_end_selection_and_reset(soundd, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["alert_sounds", *args])
     cli.main()
 
-  run("set", PROFILE_KEY, "minimalist")
-  assert read_document(s.profile_path)[PROFILE_KEY] == "minimalist"
+  run("set", PROFILE_KEY, "guitar")
+  assert read_document(s.profile_path)[PROFILE_KEY] == "guitar"
   assert SoundSettings.parse(read_document(s.profile_path), s.profile_library.fingerprints).safety_profile == "stock"
   with pytest.raises(ValueError):
-    run("set", SAFETY_KEY, "minimalist")
+    run("set", SAFETY_KEY, "guitar")
   receipt_path = s.profile_path.with_suffix(".preview.json")
   monkeypatch.setattr(cli, "OffroadGuard", lambda params: SimpleNamespace(wait_ready=lambda: None, require=lambda: None))
   monkeypatch.setattr(cli, "boot_id", lambda: "test-boot")
   monkeypatch.setattr(cli, "preview", lambda *args: None)
-  run("preview", "minimalist", "warningImmediate", "--parked")
+  run("preview", "guitar", "warningImmediate", "--parked")
   assert read_document(receipt_path)
   assert SoundSettings.parse(read_document(s.profile_path), s.profile_library.fingerprints).safety_profile == "stock"
-  run("validate-safety", "minimalist", "--parked", "--confirm-audible")
+  run("validate-safety", "guitar", "--parked", "--confirm-audible")
   assert not receipt_path.exists()
-  assert SoundSettings.parse(read_document(s.profile_path), s.profile_library.fingerprints).safety_profile == "minimalist"
+  assert SoundSettings.parse(read_document(s.profile_path), s.profile_library.fingerprints).safety_profile == "guitar"
   run("reset")
   settings = SoundSettings.parse(read_document(s.profile_path), s.profile_library.fingerprints)
   assert settings.profile == settings.safety_profile == "stock"

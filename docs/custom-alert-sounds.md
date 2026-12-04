@@ -6,16 +6,22 @@ profile leaves the immediate warning on stock until a separate parked audition
 and explicit audibility confirmation. Nothing in this feature deploys software,
 changes branches on a device, or changes alert triggers.
 
-| Alert | Genesis-inspired | Minimalist |
+The two custom choices are `genesis` (two octaves below the original chime
+compositions) and `guitar` (plucked strings, three octaves below those original
+notes). The eight shipped WAVs exactly match the selected listening previews.
+
+| Alert | Genesis-inspired, two octaves lower | Plucked guitar, three octaves lower |
 | --- | --- | --- |
-| `promptRepeat` | Warm rising two-note chime, rounded attack | Clean rising double tone |
-| `promptDistracted` | Distinct three-note attention chime | Clear three-note attention pattern |
-| `warningSoft` | Four assertive alternating harmonic tones | Four firm alternating tones |
-| `warningImmediate` | Rapid, bright, layered alternating warning | Rapid alternating high-contrast tones |
+| `promptRepeat` | Warm rising two-note chime, rounded attack | Warm rising pair of plucked strings |
+| `promptDistracted` | Distinct three-note attention chime | Distinct three-note plucked pattern |
+| `warningSoft` | Four assertive alternating harmonic tones | Four firm alternating plucks |
+| `warningImmediate` | Rapid, layered alternating warning | Rapid alternating plucks with short tails |
 
 “Genesis-inspired” describes an original warm automotive timbre. These are
 additive synthesizer compositions, not recordings or reproductions of Genesis
 sounds, and are not affiliated with or approved by Genesis.
+The guitar timbre uses decaying string harmonics and a quiet synthesized pick
+transient; it does not use sampled guitar recordings.
 
 ## Repository and release compatibility
 
@@ -42,6 +48,9 @@ and the data partition. They are not included in the existing Params/sunnylink
 backup system. Updates without this feature ignore them; factory resets may
 erase them. Switching back to a build with this feature reuses saved settings.
 Changing any custom sound invalidates safety validation on soundd restart.
+The former `minimalist` profile is no longer shipped or accepted by the CLI.
+Saved selections of that retired profile fall back to stock. Validation of the
+earlier, higher-pitched Genesis assets does not authorize the new Genesis sounds.
 
 ## Listen on a computer
 
@@ -60,7 +69,7 @@ For example, on macOS:
 
 ```sh
 afplay selfdrive/assets/sounds/profiles/genesis/prompt.wav
-afplay selfdrive/assets/sounds/profiles/minimalist/warning_immediate.wav
+afplay selfdrive/assets/sounds/profiles/guitar/warning_immediate.wav
 ```
 
 Computer playback demonstrates timbre only. It does not reproduce the comma
@@ -77,7 +86,7 @@ or vehicle commands were run during development.
 cd /data/openpilot
 python -m openpilot.tools.audio.alert_sounds show
 python -m openpilot.tools.audio.alert_sounds set AlertSoundProfile genesis
-# Or: stock / minimalist
+# Or: stock / guitar
 ```
 
 `AlertSoundProfile` selects `promptRepeat`, `promptDistracted`, and `warningSoft`.
@@ -120,7 +129,7 @@ vehicle while it is onroad is insufficient.
 ```sh
 python -m openpilot.tools.audio.alert_sounds preview stock promptRepeat --parked
 python -m openpilot.tools.audio.alert_sounds preview genesis promptRepeat --parked
-python -m openpilot.tools.audio.alert_sounds preview minimalist promptDistracted --parked
+python -m openpilot.tools.audio.alert_sounds preview guitar promptDistracted --parked
 python -m openpilot.tools.audio.alert_sounds preview genesis warningSoft --parked
 python -m openpilot.tools.audio.alert_sounds preview stock warningImmediate --parked
 python -m openpilot.tools.audio.alert_sounds preview genesis warningImmediate --parked
@@ -208,8 +217,11 @@ git diff --check
 ```
 
 `profiles/manifest.json` records frame counts, digital RMS/peak, and SHA-256
-checksums. Generation targets 105% of stock whole-cycle RMS and leaves peak
-headroom. Equal or higher digital energy **does not prove equal perceived
+checksums. Tests also check the selected audition checksums independently of
+the generator and manifest. Generation targets 105% of stock whole-cycle RMS,
+with peaks below 0.95 for Genesis and 0.98 for guitar (the selected guitar soft
+warning peaks at about 0.955). Playback still caps gain at the stock maximum.
+Equal or higher digital energy **does not prove equal perceived
 loudness**. Device speaker response, in-cabin masking, human recognition,
 PortAudio behavior, live messaging, and native Params remain to be validated on
 the actual device. No vehicle, hardware audio, or road testing is claimed.

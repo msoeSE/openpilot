@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 SAMPLE_RATE = 48000
-PROFILES = ("stock", "genesis", "minimalist")
+PROFILES = ("stock", "genesis", "guitar")
 ALERT_FILES = {
   "promptRepeat": "prompt.wav",
   "promptDistracted": "prompt_distracted.wav",

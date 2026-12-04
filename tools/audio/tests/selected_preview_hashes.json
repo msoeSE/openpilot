@@ -1,0 +1,10 @@
+{
+  "genesis/prompt.wav": "5f8b7845f943c472bae0e5632cbe0df937fe05a7de0076dbe5219888514c36e9",
+  "genesis/prompt_distracted.wav": "f03f98d8ad66b08c4573215a7c433e11250057d3c33c6910b45b31646e25a140",
+  "genesis/warning_soft.wav": "093cb9273d631414a102daf9d0168b0b387df04a2d990a5b063e1f270e61d325",
+  "genesis/warning_immediate.wav": "19e4a3cab4fcec2bc79dfecfbab65fa576688a925c5b3976f2a2ce09bd69dc7b",
+  "guitar/prompt.wav": "453e34b60b1ff1558388c7ce8479420626ca704557f9ed4ffeec8e3d7ceb6748",
+  "guitar/prompt_distracted.wav": "9b6f931b30edea318bcb16a4e7e42d21397415c1b87c61052495fe4d1ed054e4",
+  "guitar/warning_soft.wav": "73c98c39f6e1d36dddea4d354c170aed83456baf936acfb54fd61e68bd76f500",
+  "guitar/warning_immediate.wav": "9b58707ecca8b225f8f7e02f7517a566a706dfa1c1de8b6f7eb942fe0853b8c3"
+}

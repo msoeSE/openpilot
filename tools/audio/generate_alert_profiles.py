@@ -7,12 +7,53 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.sunnypilot.selfdrive.ui.alert_sound_profiles import ALERT_FILES, SAMPLE_RATE, read_sound
+from openpilot.sunnypilot.selfdrive.ui.alert_sound_profiles import ALERT_FILES, PROFILES, SAMPLE_RATE, read_sound
 
 ROOT = Path(__file__).resolve().parents[2] / "selfdrive/assets/sounds"
 
 
+def plucked(name: str, frames: int) -> np.ndarray:
+  """Original guitar-like modal synthesis: pluck harmonics decay at different rates."""
+  duration = frames / SAMPLE_RATE
+  if name == "promptRepeat":
+    notes, spacing, sustain = [660, 830], 0.30, 0.72
+  elif name == "promptDistracted":
+    notes, spacing, sustain = [740, 990, 740], 0.23, 0.40
+  elif name == "warningSoft":
+    notes, spacing, sustain = [880, 1175, 880, 1175], 0.33, 0.47
+  else:
+    notes, spacing, sustain = [990, 1485, 990, 1485], duration / 4, duration / 4 * 0.90
+  output = np.zeros(frames, dtype=np.float64)
+  for i, note in enumerate(notes):
+    frequency = note * 0.125  # Three octaves below the original chime notes.
+    start = round((0.005 + i * spacing) * SAMPLE_RATE)
+    n = min(round(sustain * SAMPLE_RATE), frames - start)
+    t = np.arange(n) / SAMPLE_RATE
+    tone = np.zeros(n)
+    # A pluck near the bridge excites a broad harmonic spectrum. Higher
+    # partials fade faster, leaving a warm string fundamental and body tone.
+    for harmonic in range(1, 19):
+      amplitude = np.sin(np.pi * harmonic * 0.23) / harmonic ** 1.35
+      decay = (0.38 if name.startswith("prompt") else 0.42) / (1 + 0.13 * (harmonic - 1))
+      tone += amplitude * np.sin(2 * np.pi * frequency * harmonic * t) * np.exp(-t / decay)
+    # A quiet, deterministic, low-pass pick transient gives a tactile attack.
+    rng = np.random.default_rng(1200 + i)
+    pick = np.convolve(rng.standard_normal(n), np.ones(9) / 9, mode="same")
+    tone += 0.035 * pick * np.exp(-t / 0.009)
+    envelope = np.ones(n)
+    attack = min(round(0.004 * SAMPLE_RATE), n // 2)
+    release = min(round(0.035 * SAMPLE_RATE), n // 2)
+    envelope[:attack] = (1 - np.cos(np.linspace(0, np.pi, attack))) / 2
+    envelope[-release:] = (1 + np.cos(np.linspace(0, np.pi, release))) / 2
+    output[start:start+n] += tone * envelope
+  return output
+
+
 def synthesize(profile: str, name: str, frames: int) -> np.ndarray:
+  if profile not in PROFILES[1:]:
+    raise ValueError(f"Unknown custom profile: {profile}")
+  if profile == "guitar":
+    return plucked(name, frames)
   duration = frames / SAMPLE_RATE
   # Increasing density, pitch contrast, harmonics, and attack speed encode urgency.
   if name == "promptRepeat":
@@ -25,6 +66,7 @@ def synthesize(profile: str, name: str, frames: int) -> np.ndarray:
     notes, spacing, length, attack = [990, 1485, 990, 1485], duration / 4, duration / 4 * 0.86, 0.006
   data = np.zeros(frames, dtype=np.float64)
   for i, frequency in enumerate(notes):
+    frequency *= 0.25  # Two octaves below the original chime notes.
     start = round((0.005 + i * spacing) * SAMPLE_RATE)
     n = min(round(length * SAMPLE_RATE), frames - start)
     t = np.arange(n) / SAMPLE_RATE
@@ -35,18 +77,15 @@ def synthesize(profile: str, name: str, frames: int) -> np.ndarray:
     env[:rise] = (1 - np.cos(np.linspace(0, np.pi, rise))) / 2
     env[-fall:] = (1 + np.cos(np.linspace(0, np.pi, fall))) / 2
     tone = np.sin(2 * np.pi * frequency * t)
-    if profile == "genesis":
-      tone += 0.22 * np.sin(2 * np.pi * frequency * 2 * t) + 0.08 * np.sin(2 * np.pi * frequency * 3 * t)
-      env *= np.exp(-1.4 * t / length)
-    elif name.startswith("warning"):
-      tone += 0.12 * np.sin(2 * np.pi * frequency * 3 * t)
+    tone += 0.22 * np.sin(2 * np.pi * frequency * 2 * t) + 0.08 * np.sin(2 * np.pi * frequency * 3 * t)
+    env *= np.exp(-1.4 * t / length)
     data[start:start+n] += tone * env
   return data
 
 
 def main():
   manifest = {"origin": "Original additive synthesis; no Genesis or other OEM recordings", "sample_rate": SAMPLE_RATE, "assets": {}}
-  for profile in ("genesis", "minimalist"):
+  for profile in PROFILES[1:]:
     folder = ROOT / "profiles" / profile
     folder.mkdir(parents=True, exist_ok=True)
     for name, filename in ALERT_FILES.items():
@@ -55,7 +94,7 @@ def main():
       # A small energy margin absorbs PCM quantization without attenuating alerts.
       target_rms = float(np.sqrt(np.mean(stock.astype(np.float64) ** 2))) * 1.05
       data *= target_rms / np.sqrt(np.mean(data ** 2))
-      if np.max(np.abs(data)) > 0.95:
+      if np.max(np.abs(data)) > (0.98 if profile == "guitar" else 0.95):
         raise ValueError(f"Clipping headroom too small: {profile}/{name}")
       pcm = np.round(data * 32768).astype("<i2")
       path = folder / filename
